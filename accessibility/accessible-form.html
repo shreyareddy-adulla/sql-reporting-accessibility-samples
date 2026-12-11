@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Search permit applications</title>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; font-size: 17px; line-height: 1.5; color: #1a1a1a; margin: 0; }
+    header, main { max-width: 760px; margin: 0 auto; padding: 16px 20px; }
+    header { border-bottom: 3px solid #0b4f8a; }
+    label, legend { display: block; font-weight: bold; margin-top: 16px; }
+    input[type="text"] { font-size: 17px; padding: 8px; width: 100%; max-width: 360px; border: 1px solid #5f6b76; }
+    fieldset { border: 0; padding: 0; margin: 16px 0 0; }
+    fieldset label { display: inline; font-weight: normal; margin: 0 16px 0 4px; }
+    .hint { color: #4a5560; margin: 4px 0; }
+    .error { color: #b00020; font-weight: bold; margin: 4px 0; }
+    input[aria-invalid="true"] { border: 2px solid #b00020; }
+    button { font-size: 17px; padding: 10px 20px; margin-top: 20px; background: #0b4f8a; color: #fff; border: 0; cursor: pointer; }
+    /* focus outline - 2.4.7 */
+    a:focus, input:focus, button:focus { outline: 3px solid #b26a00; outline-offset: 2px; }
+    table { border-collapse: collapse; width: 100%; margin-top: 16px; }
+    th, td { border: 1px solid #c8ced5; padding: 8px; text-align: left; }
+    th { background: #eef3f8; }
+    .skip-link { position: absolute; left: -9999px; }
+    .skip-link:focus { left: 10px; top: 10px; background: #fff; padding: 8px; }
+  </style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+
+<header>
+  <p><strong>Permit Request Tracker</strong> (demo with fictional data)</p>
+</header>
+
+<main id="main">
+  <h1>Search permit applications</h1>
+
+  <form id="searchForm" novalidate>
+    <!-- label + hint -->
+    <label for="lastName">Applicant last name</label>
+    <input id="lastName" type="text" autocomplete="family-name" aria-describedby="lastName-hint">
+    <p id="lastName-hint" class="hint">Letters only. Matches names that start with what you type.</p>
+
+    <!-- error, hooked up to the input in JS -->
+    <p id="lastName-error" class="error" hidden>Error: last name can only contain letters, spaces, hyphens and apostrophes.</p>
+
+    <fieldset>
+      <legend>Status</legend>
+      <input type="radio" id="st-all" name="status" value="" checked>
+      <label for="st-all">All</label>
+      <input type="radio" id="st-rev" name="status" value="REV">
+      <label for="st-rev">In review</label>
+      <input type="radio" id="st-apr" name="status" value="APR">
+      <label for="st-apr">Approved</label>
+    </fieldset>
+
+    <button type="submit">Search</button>
+  </form>
+
+  <!-- live region for the result count -->
+  <div id="resultMessage" role="status" aria-live="polite"></div>
+
+  <div id="results"></div>
+</main>
+
+<script>
+  // sample data
+  var data = [
+    { number: "PRM-000101", name: "Jensen, Alex",    county: "Polk",   status: "REV" },
+    { number: "PRM-000102", name: "Garcia, Jordan",  county: "Story",  status: "APR" },
+    { number: "PRM-000103", name: "Jensen, Taylor",  county: "Dallas", status: "APR" },
+    { number: "PRM-000104", name: "Miller, Morgan",  county: "Polk",   status: "REV" },
+    { number: "PRM-000105", name: "Hughes, Casey",   county: "Linn",   status: "APR" }
+  ];
+  var labels = { REV: "In review", APR: "Approved" };
+
+  document.getElementById("searchForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var input = document.getElementById("lastName");
+    var error = document.getElementById("lastName-error");
+    var name = input.value.trim();
+    var valid = /^[A-Za-z' -]*$/.test(name);
+
+    if (!valid) {
+      error.hidden = false;
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", "lastName-hint lastName-error");
+      input.focus();   // back to the field
+      return;
+    }
+
+    error.hidden = true;
+    input.removeAttribute("aria-invalid");
+    input.setAttribute("aria-describedby", "lastName-hint");
+
+    var status = document.querySelector('input[name="status"]:checked').value;
+    var rows = data.filter(function (d) {
+      return d.name.toLowerCase().indexOf(name.toLowerCase()) === 0 && (status === "" || d.status === status);
+    });
+
+    // results table
+    var html = "";
+    if (rows.length > 0) {
+      html = '<table><caption>Search results</caption><thead><tr>' +
+             '<th scope="col">Application</th><th scope="col">Applicant</th>' +
+             '<th scope="col">County</th><th scope="col">Status</th></tr></thead><tbody>';
+      rows.forEach(function (r) {
+        html += '<tr><th scope="row">' + r.number + '</th><td>' + r.name + '</td><td>' +
+                r.county + '</td><td>' + labels[r.status] + '</td></tr>';
+      });
+      html += '</tbody></table>';
+    }
+    document.getElementById("results").innerHTML = html;
+
+    document.getElementById("resultMessage").textContent =
+      rows.length === 0 ? "No applications found." :
+      rows.length + (rows.length === 1 ? " application found." : " applications found.");
+  });
+</script>
+</body>
+</html>

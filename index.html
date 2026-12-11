@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shreya Reddy Adulla - Code Samples</title>
+  <style>
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 17px;
+      line-height: 1.6;
+      color: #1a1a1a;
+      background: #ffffff;
+      margin: 0;
+    }
+    header, main, footer {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+    header {
+      border-bottom: 3px solid #0b4f8a;
+      padding-top: 24px;
+      padding-bottom: 16px;
+    }
+    h1 { margin: 0; font-size: 32px; }
+    h2 { color: #0b4f8a; margin-top: 40px; border-bottom: 1px solid #ccc; padding-bottom: 4px; }
+    h3 { margin-bottom: 4px; }
+    a { color: #0b4f8a; }
+    nav ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 16px; }
+    nav a { font-weight: bold; }
+    pre {
+      background: #f4f6f8;
+      border: 1px solid #ccc;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 14px;
+    }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #ccc; padding: 8px; text-align: left; vertical-align: top; }
+    th { background: #eef3f8; }
+    /* Hidden on screen but still read by screen readers */
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    img { max-width: 100%; height: auto; border: 1px solid #ccc; }
+    figure { margin: 12px 0 24px; }
+    figcaption { font-size: 15px; color: #444; }
+    .note { background: #fff8e5; border-left: 4px solid #b26a00; padding: 8px 12px; }
+    /* Visible focus for keyboard users (WCAG 2.4.7) */
+    a:focus, button:focus, input:focus, select:focus {
+      outline: 3px solid #b26a00;
+      outline-offset: 2px;
+    }
+    /* Skip link: hidden until a keyboard user tabs to it (WCAG 2.4.1) */
+    .skip-link { position: absolute; left: -9999px; }
+    .skip-link:focus { left: 10px; top: 10px; background: #fff; padding: 8px; }
+  </style>
+</head>
+<body>
+
+<a class="skip-link" href="#main">Skip to main content</a>
+
+<header>
+  <h1>Shreya Reddy Adulla</h1>
+  <p>Software Developer</p>
+  <p>GitHub: <a href="https://github.com/shreyareddy-adulla/sql-reporting-accessibility-samples">sql-reporting-accessibility-samples</a></p>
+  <nav aria-label="Page sections">
+    <ul>
+      <li><a href="#samples">Code samples</a></li>
+      <li><a href="#contact">Contact</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="main">
+
+  <section id="about">
+    <p>
+      I work mostly with .NET, SQL Server, SSIS, SSRS and accessible front ends.
+      Below are a few small samples with screenshots of them running.
+    </p>
+    <ul>
+      <li>Index tuning: logical reads from 343 to 16 (scan to seek)</li>
+      <li>SSRS report with parameters and totals, SSIS package with staging, validation and MERGE</li>
+      <li>Search form tested with axe DevTools (0 issues) and the NVDA screen reader</li>
+    </ul>
+  </section>
+
+  <section id="samples">
+    <h2>Code samples</h2>
+    <p class="note">
+      All samples use a made-up permit application system and generated data, not code from any employer or client.
+    </p>
+
+    <h3>1. Table design</h3>
+    <p>Tables for applicants, permit applications and status history, with primary keys, foreign keys, and check constraints so bad data cannot be saved.</p>
+<pre><code>CREATE TABLE dbo.Applicant (
+    ApplicantId  INT IDENTITY(1,1) PRIMARY KEY,
+    FirstName    NVARCHAR(50)  NOT NULL,
+    LastName     NVARCHAR(50)  NOT NULL,
+    Email        NVARCHAR(254) NULL
+);
+
+CREATE TABLE dbo.PermitApplication (
+    PermitApplicationId INT IDENTITY(1,1) PRIMARY KEY,
+    ApplicationNumber   VARCHAR(20)   NOT NULL UNIQUE,
+    ApplicantId         INT           NOT NULL
+        REFERENCES dbo.Applicant (ApplicantId),
+    County              NVARCHAR(50)  NOT NULL,
+    Status              CHAR(3)       NOT NULL DEFAULT 'SUB',  -- SUB, REV, APR, DEN
+    FeeAmount           DECIMAL(9,2)  NOT NULL CHECK (FeeAmount &gt;= 0),
+    SubmittedOn         DATE          NOT NULL
+);
+
+-- audit trail
+CREATE TABLE dbo.PermitStatusHistory (
+    HistoryId           INT IDENTITY(1,1) PRIMARY KEY,
+    PermitApplicationId INT NOT NULL
+        REFERENCES dbo.PermitApplication (PermitApplicationId),
+    OldStatus           CHAR(3)       NOT NULL,
+    NewStatus           CHAR(3)       NOT NULL,
+    ChangedBy           NVARCHAR(100) NOT NULL,
+    ChangedOn           DATETIME2     NOT NULL
+);</code></pre>
+    <p><strong>Full file:</strong> <a href="https://github.com/shreyareddy-adulla/sql-reporting-accessibility-samples/blob/main/sql/01_create_database.sql">sql/01_create_database.sql</a></p>
+    <figure>
+      <img src="screenshots/01-database-created.png" alt="Database created with 2,000 applicants and 50,000 applications" loading="lazy">
+      <figcaption>Database created with 2,000 applicants and 50,000 applications</figcaption>
+    </figure>
+
+    <h3>2. Stored procedure with a transaction and error handling</h3>
+    <p>
+      Approves or denies an application. It checks the application exists and is in review,
+      updates it, and writes a history row. If anything fails, the whole change is rolled back.
+    </p>
+<pre><code>CREATE PROCEDURE dbo.usp_UpdatePermitStatus
+    @PermitApplicationId INT,
+    @NewStatus           CHAR(3),
+    @ChangedBy           NVARCHAR(100)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        DECLARE @CurrentStatus CHAR(3);
+
+        SELECT @CurrentStatus = Status
+        FROM dbo.PermitApplication
+        WHERE PermitApplicationId = @PermitApplicationId;
+
+        IF @CurrentStatus IS NULL
+            THROW 50001, 'Application not found.', 1;
+
+        IF @CurrentStatus &lt;&gt; 'REV' OR @NewStatus NOT IN ('APR', 'DEN')
+            THROW 50002, 'Only applications in review can be approved or denied.', 1;
+
+        UPDATE dbo.PermitApplication
+        SET Status = @NewStatus
+        WHERE PermitApplicationId = @PermitApplicationId;
+
+        INSERT INTO dbo.PermitStatusHistory (PermitApplicationId, OldStatus, NewStatus, ChangedBy, ChangedOn)
+        VALUES (@PermitApplicationId, @CurrentStatus, @NewStatus, @ChangedBy, SYSDATETIME());
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT &gt; 0
+            ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH
+END;</code></pre>
+    <p><strong>Full file:</strong> <a href="https://github.com/shreyareddy-adulla/sql-reporting-accessibility-samples/blob/main/sql/02_stored_procedures.sql">sql/02_stored_procedures.sql</a></p>
+    <figure>
+      <img src="screenshots/02-results.png" alt="Valid change: status moved from REV to APR and a history row was written" loading="lazy">
+      <figcaption>Valid change: status moved from REV to APR and a history row was written</figcaption>
+    </figure>
+    <figure>
+      <img src="screenshots/02-business-rule-error.png" alt="Invalid change blocked with error 50002 and rolled back" loading="lazy">
+      <figcaption>Invalid change blocked with error 50002 and rolled back</figcaption>
+    </figure>
+
+    <h3>3. Query tuning with an index</h3>
+    <p>
+      The search screen filters by status and county and shows the newest first.
+      Without an index, SQL Server scans the whole table. With this index it can seek
+      straight to the matching rows, already in the right order.
+    </p>
+<pre><code>-- search screen query
+SELECT ApplicationNumber, County, Status, FeeAmount, SubmittedOn
+FROM dbo.PermitApplication
+WHERE Status = 'REV' AND County = 'Polk'
+ORDER BY SubmittedOn DESC;
+
+-- before: clustered index scan + sort, 343 logical reads
+
+CREATE NONCLUSTERED INDEX IX_PermitApplication_Status_County
+    ON dbo.PermitApplication (Status, County, SubmittedOn DESC)
+    INCLUDE (ApplicationNumber, FeeAmount);
+
+-- after: index seek, no sort, no key lookup, 16 logical reads
+
+-- checked with SET STATISTICS IO ON + actual execution plan
+
+-- WHERE YEAR(SubmittedOn) = 2026                                    -- scan, 225 reads
+-- WHERE SubmittedOn &gt;= '2026-01-01' AND SubmittedOn &lt; '2027-01-01'  -- seek, 111 reads</code></pre>
+    <p><strong>Full file:</strong> <a href="https://github.com/shreyareddy-adulla/sql-reporting-accessibility-samples/blob/main/sql/03_tuning_demo.sql">sql/03_tuning_demo.sql</a></p>
+    <figure>
+      <img src="screenshots/03-before-after-plan.png" alt="Execution plan: Clustered Index Scan and Sort before, Index Seek after" loading="lazy">
+      <figcaption>Execution plan: Clustered Index Scan and Sort before, Index Seek after</figcaption>
+    </figure>
+    <figure>
+      <img src="screenshots/03-logical-reads.png" alt="STATISTICS IO: 343 logical reads before the index, 16 after" loading="lazy">
+      <figcaption>STATISTICS IO: 343 logical reads before the index, 16 after</figcaption>
+    </figure>
+    <figure>
+      <img src="screenshots/03-sargable.png" alt="YEAR() function versus date range" loading="lazy">
+      <figcaption>YEAR() function versus date range</figcaption>
+    </figure>
+
+    <h3>4. SSRS report</h3>
+    <p>
+      Permit Summary by County. The dataset calls this stored procedure with From Date / To Date
+      parameters. Totals are calculated in SQL, so the report only gets a few summary rows.
+      The report has currency formatting and a total row.
+    </p>
+<pre><code>CREATE PROCEDURE rpt.usp_PermitSummaryByCounty
+    @FromDate DATE,
+    @ToDate   DATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT County,
+           COUNT(*)                                        AS TotalApplications,
+           SUM(CASE WHEN Status = 'APR' THEN 1 ELSE 0 END) AS Approved,
+           SUM(CASE WHEN Status = 'DEN' THEN 1 ELSE 0 END) AS Denied,
+           SUM(FeeAmount)                                  AS TotalFees
+    FROM dbo.PermitApplication
+    WHERE SubmittedOn &gt;= @FromDate AND SubmittedOn &lt;= @ToDate
+    GROUP BY County
+    ORDER BY County;
+END;</code></pre>
+    <p><strong>Report file:</strong> <a href="https://github.com/shreyareddy-adulla/sql-reporting-accessibility-samples/blob/main/ssrs/PermitReports/PermitReports/Permit%20Summary%20by%20County.rdl">Permit Summary by County.rdl</a></p>
+    <figure>
+      <img src="screenshots/04-ssrs-preview.png" alt="SSRS report preview with date parameters and a total row" loading="lazy">
+      <figcaption>SSRS report preview with date parameters and a total row</figcaption>
+    </figure>
+    <figure>
+      <img src="screenshots/04-ssrs-design.png" alt="SSRS report design" loading="lazy">
+      <figcaption>SSRS report design</figcaption>
+    </figure>
+
+    <h3>5. SSIS package</h3>
+    <p>
+      Loads a CSV file in three steps: an Execute SQL Task clears the staging table, a Data Flow
+      (Flat File Source to OLE DB Destination) loads the file, and a second Execute SQL Task runs
+      the merge procedure. The core of that procedure:
+    </p>
+<pre><code>MERGE dbo.PermitApplication AS target
+USING #clean AS source          -- staged rows after TRY_CONVERT checks
+    ON target.ApplicationNumber = source.ApplicationNumber
+WHEN MATCHED AND target.Status &lt;&gt; source.Status THEN
+    UPDATE SET target.Status = source.Status
+WHEN NOT MATCHED BY TARGET THEN
+    INSERT (ApplicationNumber, ApplicantId, County, Status, FeeAmount, SubmittedOn)
+    VALUES (source.ApplicationNumber, source.ApplicantId, source.County,
+            source.Status, source.FeeAmount, source.SubmittedOn);</code></pre>
+    <p>The full version first checks each value with <code>TRY_CONVERT</code> and moves bad rows to a rejected table, and it runs in a transaction with TRY/CATCH.</p>
+    <p><strong>Files:</strong> <a href="https://github.com/shreyareddy-adulla/sql-reporting-accessibility-samples/blob/main/ssis/PermitETL/PermitETL/Package.dtsx">Package.dtsx</a>, <a href="https://github.com/shreyareddy-adulla/sql-reporting-accessibility-samples/blob/main/ssis/05_ssis_setup.sql">05_ssis_setup.sql</a></p>
+    <figure>
+      <img src="screenshots/05-ssis-control-flow.png" alt="SSIS control flow: clear staging, load CSV, merge" loading="lazy">
+      <figcaption>SSIS control flow: clear staging, load CSV, merge</figcaption>
+    </figure>
+    <figure>
+      <img src="screenshots/05-ssis-data-flow.png" alt="SSIS data flow: 25 rows from the CSV to staging" loading="lazy">
+      <figcaption>SSIS data flow: 25 rows from the CSV to staging</figcaption>
+    </figure>
+    <figure>
+      <img src="screenshots/05-ssis-result.png" alt="New applications loaded by the package" loading="lazy">
+      <figcaption>New applications loaded by the package</figcaption>
+    </figure>
+
+    <h3>6. Accessible form (WCAG 2.1 AA)</h3>
+    <p>
+      <a href="accessibility/accessible-form.html">Try the live form</a> (type Smith1 to see the error, or Jensen to see results).
+    </p>
+    <p>
+      A search form that works with a keyboard and a screen reader. Every field has a
+      label, the hint and error are read out by screen readers, and the result count is announced.
+    </p>
+<pre><code>&lt;form id="searchForm" novalidate&gt;
+  &lt;!-- label + hint --&gt;
+  &lt;label for="lastName"&gt;Applicant last name&lt;/label&gt;
+  &lt;input id="lastName" type="text" autocomplete="family-name"
+         aria-describedby="lastName-hint"&gt;
+  &lt;p id="lastName-hint"&gt;Letters only. Matches names that start with what you type.&lt;/p&gt;
+
+  &lt;!-- error, hooked up to the input in JS --&gt;
+  &lt;p id="lastName-error" class="error" hidden&gt;Error: last name can only contain letters, spaces, hyphens and apostrophes.&lt;/p&gt;
+
+  &lt;fieldset&gt;
+    &lt;legend&gt;Status&lt;/legend&gt;
+    &lt;input type="radio" id="st-rev" name="status" value="REV"&gt;
+    &lt;label for="st-rev"&gt;In review&lt;/label&gt;
+    &lt;input type="radio" id="st-apr" name="status" value="APR"&gt;
+    &lt;label for="st-apr"&gt;Approved&lt;/label&gt;
+  &lt;/fieldset&gt;
+
+  &lt;button type="submit"&gt;Search&lt;/button&gt;
+&lt;/form&gt;
+
+&lt;!-- live region for the result count --&gt;
+&lt;div id="resultMessage" role="status" aria-live="polite"&gt;&lt;/div&gt;
+
+&lt;script&gt;
+  document.getElementById("searchForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var input = document.getElementById("lastName");
+    var error = document.getElementById("lastName-error");
+    var valid = /^[A-Za-z' -]*$/.test(input.value);
+
+    if (!valid) {
+      error.hidden = false;
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", "lastName-hint lastName-error");
+      input.focus();
+      return;
+    }
+
+    error.hidden = true;
+    input.removeAttribute("aria-invalid");
+    input.setAttribute("aria-describedby", "lastName-hint");
+
+    // ...filter the data into rows and build the results table...
+
+    document.getElementById("resultMessage").textContent = rows.length + " applications found.";
+  });
+&lt;/script&gt;</code></pre>
+
+    <h3>How I test accessibility</h3>
+    <table>
+      <caption class="visually-hidden">Accessibility testing steps</caption>
+      <tr><th scope="col">Step</th><th scope="col">What I check</th></tr>
+      <tr><td>Keyboard only</td><td>Tab through the page: every control is reachable, the focus outline is visible, and nothing traps focus.</td></tr>
+      <tr><td>axe DevTools</td><td>Scan the page in Chrome and fix every issue: missing labels, low contrast, wrong ARIA.</td></tr>
+      <tr><td>Screen reader (NVDA, JAWS)</td><td>Listen to labels, hints and errors; check headings and form fields; confirm live messages are read.</td></tr>
+      <tr><td>Zoom to 200%</td><td>Text and layout still work, with no content cut off.</td></tr>
+      <tr><td>Color contrast</td><td>Text at least 4.5:1, and borders and focus outlines at least 3:1.</td></tr>
+    </table>
+    <p><strong>Full file:</strong> <a href="https://github.com/shreyareddy-adulla/sql-reporting-accessibility-samples/blob/main/accessibility/accessible-form.html">accessibility/accessible-form.html</a></p>
+    <figure>
+      <img src="screenshots/06-axe-zero-issues.png" alt="axe DevTools: 0 issues against WCAG 2.1 AA" loading="lazy">
+      <figcaption>axe DevTools: 0 issues against WCAG 2.1 AA</figcaption>
+    </figure>
+    <figure>
+      <img src="screenshots/06-axe-violation-found.png" alt="Label removed on purpose: axe flags Form elements must have labels (Critical)" loading="lazy">
+      <figcaption>Label removed on purpose: axe flags Form elements must have labels (Critical)</figcaption>
+    </figure>
+    <figure>
+      <img src="screenshots/06-error-state.png" alt="Error state: message linked to the field, not color alone" loading="lazy">
+      <figcaption>Error state: message linked to the field, not color alone</figcaption>
+    </figure>
+    <figure>
+      <img src="screenshots/06-screenreader.png" alt="NVDA Speech Viewer reads the label, invalid entry and the error message" loading="lazy">
+      <figcaption>NVDA Speech Viewer reads the label, invalid entry and the error message</figcaption>
+    </figure>
+  </section>
+
+  <section id="contact">
+    <h2>Contact</h2>
+    <p>Email: <a href="mailto:shreyareddyyy1410@gmail.com">shreyareddyyy1410@gmail.com</a></p>
+  </section>
+
+</main>
+
+<footer>
+  <p>&copy; 2026 Shreya Reddy Adulla</p>
+</footer>
+
+</body>
+</html>
